@@ -467,6 +467,168 @@
     gret
 
 /*
+ * SHA512 fallback gadgets.
+ *
+ * The native gadgets above execute ARMv8.4 FEAT_SHA512 instructions, which
+ * trap with SIGILL on hosts without the extension (e.g. A12X/A12Z). gen.c
+ * emits these *_soft variants on such hosts; they compute the same
+ * semantics through the C helpers in crypto_helpers.c.
+ */
+
+// SHA512SU0 Vd.2D, Vn.2D
+// Code stream: [gadget addr][rd | rn<<8]
+// sha512su0_helper(vd, vn)
+.gadget sha512su0_soft
+    ldr x8, [_pc]
+    add _pc, _pc, #8
+
+    and x9, x8, #0x1f       // rd
+    ubfx x10, x8, #8, #5    // rn
+
+    add x12, _cpu, #CPU_fp
+
+    stp x19, x20, [sp, #-0x60]!
+    stp x21, x22, [sp, #0x10]
+    stp x23, x24, [sp, #0x20]
+    stp x25, x26, [sp, #0x30]
+    stp x27, x28, [sp, #0x40]
+    str lr, [sp, #0x50]
+
+    save_c
+    lsl x0, x9, #4
+    add x0, x12, x0         // rd_ptr
+    lsl x1, x10, #4
+    add x1, x12, x1         // rn_ptr
+    bl NAME(sha512su0_helper)
+    restore_c
+
+    ldr lr, [sp, #0x50]
+    ldp x27, x28, [sp, #0x40]
+    ldp x25, x26, [sp, #0x30]
+    ldp x23, x24, [sp, #0x20]
+    ldp x21, x22, [sp, #0x10]
+    ldp x19, x20, [sp], #0x60
+
+    gret
+
+// SHA512SU1 Vd.2D, Vn.2D, Vm.2D
+// Code stream: [gadget addr][rd | rn<<8 | rm<<16]
+// sha512su1_helper(vd, vn, vm)
+.gadget sha512su1_soft
+    ldr x8, [_pc]
+    add _pc, _pc, #8
+
+    and x9, x8, #0x1f       // rd
+    ubfx x10, x8, #8, #5    // rn
+    ubfx x11, x8, #16, #5   // rm
+
+    add x12, _cpu, #CPU_fp
+
+    stp x19, x20, [sp, #-0x60]!
+    stp x21, x22, [sp, #0x10]
+    stp x23, x24, [sp, #0x20]
+    stp x25, x26, [sp, #0x30]
+    stp x27, x28, [sp, #0x40]
+    str lr, [sp, #0x50]
+
+    save_c
+    lsl x0, x9, #4
+    add x0, x12, x0         // rd_ptr
+    lsl x1, x10, #4
+    add x1, x12, x1         // rn_ptr
+    lsl x2, x11, #4
+    add x2, x12, x2         // rm_ptr
+    bl NAME(sha512su1_helper)
+    restore_c
+
+    ldr lr, [sp, #0x50]
+    ldp x27, x28, [sp, #0x40]
+    ldp x25, x26, [sp, #0x30]
+    ldp x23, x24, [sp, #0x20]
+    ldp x21, x22, [sp, #0x10]
+    ldp x19, x20, [sp], #0x60
+
+    gret
+
+// SHA512H Qd, Qn, Vm.2D
+// Code stream: [gadget addr][rd | rn<<8 | rm<<16]
+// sha512h_helper(vd, vn, vm)
+.gadget sha512h_soft
+    ldr x8, [_pc]
+    add _pc, _pc, #8
+
+    and x9, x8, #0x1f       // rd
+    ubfx x10, x8, #8, #5    // rn
+    ubfx x11, x8, #16, #5   // rm
+
+    add x12, _cpu, #CPU_fp
+
+    stp x19, x20, [sp, #-0x60]!
+    stp x21, x22, [sp, #0x10]
+    stp x23, x24, [sp, #0x20]
+    stp x25, x26, [sp, #0x30]
+    stp x27, x28, [sp, #0x40]
+    str lr, [sp, #0x50]
+
+    save_c
+    lsl x0, x9, #4
+    add x0, x12, x0         // rd_ptr
+    lsl x1, x10, #4
+    add x1, x12, x1         // rn_ptr
+    lsl x2, x11, #4
+    add x2, x12, x2         // rm_ptr
+    bl NAME(sha512h_helper)
+    restore_c
+
+    ldr lr, [sp, #0x50]
+    ldp x27, x28, [sp, #0x40]
+    ldp x25, x26, [sp, #0x30]
+    ldp x23, x24, [sp, #0x20]
+    ldp x21, x22, [sp, #0x10]
+    ldp x19, x20, [sp], #0x60
+
+    gret
+
+// SHA512H2 Qd, Qn, Vm.2D
+// Code stream: [gadget addr][rd | rn<<8 | rm<<16]
+// sha512h2_helper(vd, vn, vm)
+.gadget sha512h2_soft
+    ldr x8, [_pc]
+    add _pc, _pc, #8
+
+    and x9, x8, #0x1f       // rd
+    ubfx x10, x8, #8, #5    // rn
+    ubfx x11, x8, #16, #5   // rm
+
+    add x12, _cpu, #CPU_fp
+
+    stp x19, x20, [sp, #-0x60]!
+    stp x21, x22, [sp, #0x10]
+    stp x23, x24, [sp, #0x20]
+    stp x25, x26, [sp, #0x30]
+    stp x27, x28, [sp, #0x40]
+    str lr, [sp, #0x50]
+
+    save_c
+    lsl x0, x9, #4
+    add x0, x12, x0         // rd_ptr
+    lsl x1, x10, #4
+    add x1, x12, x1         // rn_ptr
+    lsl x2, x11, #4
+    add x2, x12, x2         // rm_ptr
+    bl NAME(sha512h2_helper)
+    restore_c
+
+    ldr lr, [sp, #0x50]
+    ldp x27, x28, [sp, #0x40]
+    ldp x25, x26, [sp, #0x30]
+    ldp x23, x24, [sp, #0x20]
+    ldp x21, x22, [sp, #0x10]
+    ldp x19, x20, [sp], #0x60
+
+    gret
+
+/*
  * EOR3 Vd.16B, Vn.16B, Vm.16B, Va.16B
  * Code stream: [gadget addr][rd | rn<<8 | rm<<16 | ra<<24]
  */

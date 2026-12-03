@@ -30,6 +30,17 @@
 #endif
 #include "emu/arch/arm64/decode.h"
 #include "emu/interrupt.h"
+#if defined(__APPLE__)
+// Declared here rather than via <sys/sysctl.h>, which pulls in Darwin's
+// <sys/proc.h> and its P_EXEC macro (kernel/exec.c does the same).
+int sysctlbyname(const char *name, void *oldp, size_t *oldlenp, void *newp, size_t newlen);
+#elif defined(__linux__) && defined(__aarch64__)
+#include <sys/auxv.h>
+#include <asm/hwcap.h>
+#ifndef HWCAP_SHA512
+#define HWCAP_SHA512 (1 << 21)
+#endif
+#endif
 
 // Gadget declarations
 extern void gadget_interrupt(void);
@@ -606,6 +617,39 @@ extern void gadget_sha512su0(void);        // SHA512SU0 Vd.2D, Vn.2D
 extern void gadget_sha512su1(void);        // SHA512SU1 Vd.2D, Vn.2D, Vm.2D
 extern void gadget_sha512h(void);          // SHA512H Qd, Qn, Vm.2D
 extern void gadget_sha512h2(void);         // SHA512H2 Qd, Qn, Vm.2D
+// C-helper variants for hosts without FEAT_SHA512 (e.g. A12X/A12Z).
+extern void gadget_sha512su0_soft(void);
+extern void gadget_sha512su1_soft(void);
+extern void gadget_sha512h_soft(void);
+extern void gadget_sha512h2_soft(void);
+
+/*
+ * Host FEAT_SHA512 detection. The native sha512 gadgets execute ARMv8.4
+ * SHA512 instructions and take EXC_BAD_INSTRUCTION on hosts lacking the
+ * extension (iPad Pro A12Z is armv8.3); on those, decode emits the *_soft
+ * gadgets that call the crypto_helpers.c implementations instead. Fallback
+ * is always correct, so any detection failure resolves to the soft path.
+ */
+static bool host_has_sha512(void) {
+    static int sha512_supported = -1;
+    if (sha512_supported < 0) {
+        int value = 0;
+#if defined(__APPLE__)
+        size_t size = sizeof(value);
+        if (sysctlbyname("hw.optional.arm.FEAT_SHA512", &value, &size, NULL, 0) != 0) {
+            // Older Darwin exposes the same bit under the pre-FEAT name.
+            size = sizeof(value);
+            sysctlbyname("hw.optional.armv8_2_sha512", &value, &size, NULL, 0);
+        }
+#elif defined(__linux__) && defined(__aarch64__)
+        value = (getauxval(AT_HWCAP) & HWCAP_SHA512) != 0;
+#endif
+        // Written once before threaded decode begins; a benign race would
+        // only recompute the same value.
+        sha512_supported = (value != 0);
+    }
+    return sha512_supported;
+}
 extern void gadget_eor3(void);             // EOR3 Vd.16B, Vn.16B, Vm.16B, Va.16B
 extern void gadget_sm3partw1(void);        // SM3PARTW1 Vd.4S, Vn.4S, Vm.4S
 extern void gadget_sm4e(void);             // SM4E Vd.4S, Vn.4S
@@ -7255,7 +7299,7 @@ skip_three_different:
     if ((insn & 0xfffffc00) == 0xcec08000) {
         uint32_t rd = insn & 0x1f;
         uint32_t rn = (insn >> 5) & 0x1f;
-        gen(state, (unsigned long) gadget_sha512su0);
+        gen(state, (unsigned long) (host_has_sha512() ? gadget_sha512su0 : gadget_sha512su0_soft));
         gen(state, rd | (rn << 8));
         return 1;
     }
@@ -7266,7 +7310,7 @@ skip_three_different:
         uint32_t rd = insn & 0x1f;
         uint32_t rn = (insn >> 5) & 0x1f;
         uint32_t rm = (insn >> 16) & 0x1f;
-        gen(state, (unsigned long) gadget_sha512h);
+        gen(state, (unsigned long) (host_has_sha512() ? gadget_sha512h : gadget_sha512h_soft));
         gen(state, rd | (rn << 8) | (rm << 16));
         return 1;
     }
@@ -7277,7 +7321,7 @@ skip_three_different:
         uint32_t rd = insn & 0x1f;
         uint32_t rn = (insn >> 5) & 0x1f;
         uint32_t rm = (insn >> 16) & 0x1f;
-        gen(state, (unsigned long) gadget_sha512h2);
+        gen(state, (unsigned long) (host_has_sha512() ? gadget_sha512h2 : gadget_sha512h2_soft));
         gen(state, rd | (rn << 8) | (rm << 16));
         return 1;
     }
@@ -7288,7 +7332,7 @@ skip_three_different:
         uint32_t rd = insn & 0x1f;
         uint32_t rn = (insn >> 5) & 0x1f;
         uint32_t rm = (insn >> 16) & 0x1f;
-        gen(state, (unsigned long) gadget_sha512su1);
+        gen(state, (unsigned long) (host_has_sha512() ? gadget_sha512su1 : gadget_sha512su1_soft));
         gen(state, rd | (rn << 8) | (rm << 16));
         return 1;
     }

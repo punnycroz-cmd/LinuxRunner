@@ -13,6 +13,7 @@
 #include "kernel/ipc.h"
 #include "emu/tlb.h"
 #include "platform/platform.h"
+#include "platform/native_fault.h"
 #include "fs/fd.h"
 
 __thread struct task *current;
@@ -520,4 +521,19 @@ void ish_test_kill_one_guest_thread(void) {
         }
     }
     unlock(&pids_lock);
+}
+
+int ish_pthread_is_guest(pthread_t thread) {
+    if (thread == NULL)
+        return 0;
+    lock(&pids_lock);
+    for (int i = 1; i <= MAX_PID; i++) {
+        struct task *t = pids[i].task;
+        if (t && t->thread == thread) {
+            unlock(&pids_lock);
+            return 1;
+        }
+    }
+    unlock(&pids_lock);
+    return 0;
 }

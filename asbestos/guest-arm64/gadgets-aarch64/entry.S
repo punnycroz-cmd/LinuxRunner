@@ -645,3 +645,16 @@ check_highbits_alert:
 NAME(jit_crash_trampoline):
     mov w0, #0x100           // INT_JIT_CRASH
     b fiber_exit_restore     // the fault handler already set the retry PC
+
+/*
+ * ill_crash_trampoline - Signal handler redirects PC here after a host SIGILL
+ * inside gadget code (host CPU lacks an instruction the translated block
+ * contains, e.g. ARMv8.4 crypto on A12Z). The handler already set cpu->pc to
+ * the precise guest PC of the faulting instruction and restored SP to
+ * jit_exit_sp; return INT_UNDEFINED so handle_interrupt delivers a guest
+ * SIGILL to the offending process instead of taking the whole app down.
+ */
+.global NAME(ill_crash_trampoline)
+NAME(ill_crash_trampoline):
+    mov w0, #INT_UNDEFINED
+    b fiber_exit_restore

@@ -13,6 +13,7 @@ extern __thread volatile uint64_t jit_saved_pc;
 extern __thread volatile uint64_t jit_last_host_fault, jit_last_x7, jit_last_x10;
 extern __thread volatile int jit_crash_count;
 extern void jit_crash_trampoline(void);
+extern void ill_crash_trampoline(void);
 #include "cpu-offsets.h"
 _Static_assert(offsetof(struct fiber_frame,cpu)==0,"fault ABI: frame base");
 _Static_assert(offsetof(struct cpu_state,pc)==CPU_pc,"fault ABI: pc");
@@ -23,7 +24,7 @@ _Static_assert(offsetof(struct fiber_frame,jit_saved_pc)==LOCAL_jit_saved_pc,"fa
 enum ish_fault_result ish_native_fault_recover(int sig,const siginfo_t *info,
         void *context,int allow_gadget_replay) {
 #if defined(__aarch64__)
-    if((sig!=SIGSEGV && sig!=SIGBUS) || !in_jit || !context || !info)
+    if((sig!=SIGSEGV && sig!=SIGBUS && sig!=SIGILL) || !in_jit || !context || !info)
         return ISH_FAULT_UNHANDLED;
     ucontext_t *uc=context;
     int native=0;
@@ -31,6 +32,23 @@ enum ish_fault_result ish_native_fault_recover(int sig,const siginfo_t *info,
     native=jit_crash_recover(uc);
     if(native<0) return ISH_FAULT_FATAL;
 #endif
+    if(!native && sig==SIGILL) {
+        // Host CPU lacks an instruction present in a translated block (e.g.
+        // ARMv8.4 crypto on A12Z). Deliver a guest SIGILL at the precise guest
+        // PC instead of letting the process die: the guest program crashes
+        // inside the guest, exactly as on real hardware without the feature.
+        struct fiber_frame *frame=(struct fiber_frame *)host_ctx_aarch64_reg(uc,1);
+        if(!frame) return ISH_FAULT_FATAL;
+        addr_t precise;
+        if(fiber_block_fault_pc(frame->last_block,(const unsigned long *)host_ctx_aarch64_reg(uc,28),&precise))
+            frame->cpu.pc=precise;
+        else
+            frame->cpu.pc=frame->jit_saved_pc ? frame->jit_saved_pc : (uint64_t)jit_saved_pc;
+        jit_crash_count++;
+        host_ctx_aarch64_set_sp(uc,frame->jit_exit_sp);
+        host_ctx_aarch64_set_pc(uc,(uintptr_t)ill_crash_trampoline);
+        return ISH_FAULT_REDIRECTED;
+    }
     if(!native && !allow_gadget_replay) return ISH_FAULT_UNHANDLED;
     uintptr_t cpu_ptr=host_ctx_aarch64_reg(uc,1);
     uint64_t x7=host_ctx_aarch64_reg(uc,7), x10=host_ctx_aarch64_reg(uc,10);

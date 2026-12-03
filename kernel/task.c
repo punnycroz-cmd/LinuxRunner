@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include <pthread.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -504,4 +505,19 @@ bool task_may_inspect(struct task *task) {
     bool allowed = task->mm && atomic_load(&task->mm->dumpable) == 1;
     unlock(&task->general_lock);
     return allowed;
+}
+
+// Test hook for the crash boundary: deliver a host SIGSEGV to one running
+// guest thread. The app fault handler must park it instead of letting the
+// process die; the guest session freezes on held locks but the app lives.
+void ish_test_kill_one_guest_thread(void) {
+    lock(&pids_lock);
+    for (int i = 1; i <= MAX_PID; i++) {
+        struct task *t = pids[i].task;
+        if (t && t->thread) {
+            pthread_kill(t->thread, SIGSEGV);
+            break;
+        }
+    }
+    unlock(&pids_lock);
 }

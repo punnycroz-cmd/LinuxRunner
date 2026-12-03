@@ -82,6 +82,7 @@ emu_src += [
     'asbestos/helpers.c',
     'platform/native_fault.c',
     'platform/native_fault_app.c',
+    'platform/fault_park.c',
     gadgets+'/entry.S',
     gadgets+'/memory.S',
     gadgets+'/control.S',

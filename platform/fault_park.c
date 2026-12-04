@@ -11,6 +11,7 @@
 // (the snprintf precedent is established by main.c's crash_handler).
 #include <fcntl.h>
 #include <pthread.h>
+#include <setjmp.h>
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
@@ -18,6 +19,11 @@
 #include "platform/native_fault.h"
 #include "platform/host_context_aarch64.h"
 #include "kernel/task.h"
+
+// iDesk's embed layer arms a sigjmp_buf on host threads that run deskrt guest
+// code (detached pthreads, no kernel task). Weak-imported: LinuxRunner's own
+// app has no such symbol, so the lookup must stay behind this NULL check.
+extern sigjmp_buf *deskrt_fault_checkpoint(void) __attribute__((weak_import));
 
 volatile sig_atomic_t ish_runtime_crashed = 0;
 static volatile sig_atomic_t ish_runtime_crashed_once = 0;
@@ -111,8 +117,22 @@ static volatile sig_atomic_t park_stack_next = 0;
 int ish_fault_park(int sig, const siginfo_t *info, void *context) {
 #if defined(__aarch64__)
     ucontext_t *uc = context;
+    if (!context)
+        return 0;
+    // An armed deskrt checkpoint wins over every other policy — including a
+    // future kernel task on the same thread — because the runner's own unwind
+    // path reports the guest dead (128+sig) and tears it down, while parking
+    // would leave the guest's fds and spawn mutex held forever.
+    if (deskrt_fault_checkpoint != NULL) {
+        sigjmp_buf *jb = deskrt_fault_checkpoint();
+        if (jb != NULL) {
+            ish_fault_log(sig, info, context, "deskrt-longjmp");
+            siglongjmp(*jb, sig);
+            __builtin_unreachable();
+        }
+    }
     // Only guest threads may be parked: host threads keep the normal policy.
-    if (!current || !context)
+    if (!current)
         return 0;
     if (__sync_bool_compare_and_swap(&ish_runtime_crashed_once, 0, 1)) {
         ish_runtime_crashed = 1;

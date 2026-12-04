@@ -98,6 +98,9 @@ struct data {
     struct fd *fd;
     // Counted in fd->memfd->maywrite_maps (shared, upgradable memfd mapping).
     bool memfd_maywrite;
+    // Borrowed backing: the data pointer belongs to someone else (a native
+    // task's real address space), so data_release must not free it.
+    bool borrowed;
     size_t file_offset;
     size_t mapping_offset; // host alignment correction at the first guest page
     // Shared mapping of a regular host file: a duplicate of its descriptor,
@@ -153,6 +156,10 @@ int mem_set_reservation_flags(struct mem *mem, page_t start, pages_t pages, unsi
 // ownership of memory. It will be freed with:
 // munmap(memory, pages * PAGE_SIZE)
 int pt_map(struct mem *mem, page_t start, pages_t pages, void *memory, size_t offset, unsigned flags);
+// Like pt_map, but the task does not own the memory: data_release drops the
+// reference without freeing it. For native tasks (deskrt), whose guest
+// addresses are host pointers into memory owned by the runner.
+int pt_map_borrowed(struct mem *mem, page_t start, pages_t pages, void *memory, size_t offset, unsigned flags);
 // Map empty space into fake memory
 int pt_map_nothing(struct mem *mem, page_t page, pages_t pages, unsigned flags);
 // Unmap fake memory, return -1 if any part of the range isn't mapped and 0 otherwise

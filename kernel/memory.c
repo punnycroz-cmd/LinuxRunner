@@ -521,7 +521,8 @@ bool pt_is_hole(struct mem *mem, page_t start, pages_t pages) {
 }
 
 static int pt_map_accounted(struct mem *mem, page_t start, pages_t pages,
-        void *memory, size_t offset, unsigned flags, bool precharged, struct guest_page_slab *pool) {
+        void *memory, size_t offset, unsigned flags, bool precharged, struct guest_page_slab *pool,
+        bool borrowed) {
     (void)precharged; // also buildable with anonymous accounting disabled
     if (memory == MAP_FAILED)
         return errno_map();
@@ -538,6 +539,7 @@ static int pt_map_accounted(struct mem *mem, page_t start, pages_t pages,
         .size = pages * PAGE_SIZE + offset,
         .mapping_offset = offset,
         .host_fd = -1,
+        .borrowed = borrowed,
 
 #if LEAK_DEBUG
         .pid = current ? current->pid : 0,
@@ -564,7 +566,13 @@ static int pt_map_accounted(struct mem *mem, page_t start, pages_t pages,
 }
 
 int pt_map(struct mem *mem, page_t start, pages_t pages, void *memory, size_t offset, unsigned flags) {
-    return pt_map_accounted(mem, start, pages, memory, offset, flags, false, NULL);
+    return pt_map_accounted(mem, start, pages, memory, offset, flags, false, NULL, false);
+}
+
+int pt_map_borrowed(struct mem *mem, page_t start, pages_t pages, void *memory, size_t offset, unsigned flags) {
+    // The pool arg is NULL anyway for borrowed mappings; the borrowed flag is
+    // what stops data_release from freeing a pointer it does not own.
+    return pt_map_accounted(mem, start, pages, memory, offset, flags, true, NULL, true);
 }
 
 int pt_unmap(struct mem *mem, page_t start, pages_t pages) {
@@ -576,7 +584,7 @@ int pt_unmap(struct mem *mem, page_t start, pages_t pages) {
 
 void data_release(struct data *data) {
     if (--data->refcount == 0) {
-        if (data->data != vdso_data) guest_page_release(data->page_pool, data->data, data->size);
+        if (!data->borrowed && data->data != vdso_data) guest_page_release(data->page_pool, data->data, data->size);
         if (data->memfd_maywrite) {
             lock(&data->fd->memfd->lock);
             data->fd->memfd->maywrite_maps--;
@@ -642,7 +650,7 @@ int pt_map_nothing(struct mem *mem, page_t start, pages_t pages, unsigned flags)
         : mmap(NULL, map_size, host_prot, MAP_PRIVATE | MAP_ANONYMOUS, 0, 0);
     if (memory == MAP_FAILED && runtime_memory_failure) runtime_memory_failure("mmap anonymous", 0, map_size, host_prot, MAP_PRIVATE | MAP_ANONYMOUS, errno);
     int err = memory == MAP_FAILED ? _ENOMEM :
-        pt_map_accounted(mem, start, pages, memory, 0, flags | P_ANONYMOUS, true, pool);
+        pt_map_accounted(mem, start, pages, memory, 0, flags | P_ANONYMOUS, true, pool, false);
 #if ANON_MMAP_LIMIT_PAGES > 0
     // Explicit ownership transfer; no thread-local credit or transient double charge.
     if (err < 0 && charged)
@@ -1000,7 +1008,7 @@ have_entry:
                     struct fd *backing = entry->data->fd ? fd_retain(entry->data->fd) : NULL;
                     size_t file_offset = entry->data->file_offset + entry->offset - entry->data->mapping_offset;
                     const char *name = entry->data->name;
-                    failed = pt_map_accounted(mem, page, 1, copy, 0, flags, precharged, pool) < 0;
+                    failed = pt_map_accounted(mem, page, 1, copy, 0, flags, precharged, pool, false) < 0;
                     if (!failed) {
                         struct data *replacement = mem_pt(mem, page)->data;
                         replacement->fd = backing;

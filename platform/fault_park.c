@@ -42,7 +42,9 @@ static int park_frame_walk(ucontext_t *uc, uintptr_t out[/*8*/]) {
     uintptr_t sp = (uintptr_t) host_ctx_aarch64_sp(uc);
     uintptr_t fp = (uintptr_t) host_ctx_aarch64_fp(uc);
     int n = 0;
-    while (n < 8 && fp > sp && fp < sp + (8u << 20) && (fp & 0xf) == 0) {
+    // fp==sp is legal for the first hop: a leaf function (strlen/memcpy) leaves
+    // x29 pointing at the caller's frame base, exactly at the live sp.
+    while (n < 8 && fp >= sp && fp < sp + (8u << 20) && (fp & 0xf) == 0) {
         uintptr_t lr = ((uintptr_t *) fp)[1];
         out[n++] = lr;
         fp = ((uintptr_t *) fp)[0];
@@ -86,7 +88,7 @@ void ish_fault_log(int sig, const siginfo_t *info, void *context, const char *ta
     uintptr_t bt[8] = {0};
     int nbt = uc ? park_frame_walk(uc, bt) : 0;
     int len = snprintf(park_log[n], sizeof park_log[n],
-             "FAULTLOG %d:%s sig=%d code=%d pc=%#llx addr=%#llx sp=%#llx lr=%#llx fp=%#llx x28=%#llx bt=%llx,%llx cur=%p",
+             "FAULTLOG %d:%s sig=%d code=%d pc=%#llx addr=%#llx sp=%#llx lr=%#llx fp=%#llx x28=%#llx bt=%llx,%llx,%llx,%llx cur=%p",
              n, tag, sig, info ? info->si_code : -999,
              uc ? (unsigned long long) host_ctx_aarch64_pc(uc) : 0,
              info ? (unsigned long long) info->si_addr : 0,
@@ -95,6 +97,7 @@ void ish_fault_log(int sig, const siginfo_t *info, void *context, const char *ta
              uc ? (unsigned long long) host_ctx_aarch64_fp(uc) : 0,
              uc ? (unsigned long long) host_ctx_aarch64_reg(uc, 28) : 0,
              (unsigned long long) bt[0], (unsigned long long) bt[1],
+             (unsigned long long) bt[2], (unsigned long long) bt[3],
              (void *) current);
     (void) nbt;
     // stderr lands in the device syslog — readable post-mortem via idevicesyslog.

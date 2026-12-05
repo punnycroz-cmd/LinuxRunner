@@ -3559,6 +3559,24 @@ msub_store:
     str x10, [x9, x8, lsl #3]
 1:  gret
 
+// MRS Xt, TPIDRRO_EL0 - deskrt fake-TSD: hand out the guest address of the
+// per-task fake TSD page (see cpu_state.fake_tsd_guest). Converted x18 islands
+// then read tls_ptr/x18 out of it with ordinary emulated loads.
+// Code stream: [gadget addr][rt]
+.gadget mrs_tpidrro
+    ldr x8, [_pc]
+    add _pc, _pc, #8
+
+    and x8, x8, #0x1f       // rt
+
+    ldr x10, [_cpu, #CPU_fake_tsd_guest]
+
+    add x9, _cpu, #CPU_x0
+    cmp x8, #31
+    b.eq 1f
+    str x10, [x9, x8, lsl #3]
+1:  gret
+
 // MRS Xt, NZCV - read condition flags register
 // Code stream: [gadget addr][rt]
 // NZCV value is in bits [31:28] of the word

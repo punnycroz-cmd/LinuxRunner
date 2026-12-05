@@ -923,6 +923,7 @@ extern void gadget_subs_ext(void);
 // System register gadgets
 extern void gadget_msr_tpidr(void);
 extern void gadget_mrs_tpidr(void);
+extern void gadget_mrs_tpidrro(void);
 extern void gadget_mrs_sysreg(void);
 extern void gadget_mrs_nzcv(void);
 extern void gadget_msr_nzcv(void);
@@ -3151,6 +3152,15 @@ static int gen_branch(struct gen_state *state, uint32_t insn) {
             // MRS Xt, TPIDR_EL0 - read TLS pointer
             uint32_t rt = insn & 0x1f;
             gen(state, (unsigned long) gadget_mrs_tpidr);
+            gen(state, rt);
+            return 1;
+        }
+
+        // MRS Xt, TPIDRRO_EL0 (op2=3): Darwin TSD base — only appears in
+        // deskrt-converted x18 islands. Emulate via the per-task fake TSD page.
+        if ((insn & 0xffffffe0) == 0xd53bd060) {
+            uint32_t rt = insn & 0x1f;
+            gen(state, (unsigned long) gadget_mrs_tpidrro);
             gen(state, rt);
             return 1;
         }

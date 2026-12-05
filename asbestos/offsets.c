@@ -39,6 +39,7 @@ void cpu() {
     OFFSET(CPU, cpu_state, sp);
     OFFSET(CPU, cpu_state, pc);
     OFFSET(CPU, cpu_state, tls_ptr);
+    OFFSET(CPU, cpu_state, fake_tsd_guest);
 
     // ARM64 flags (NZCV)
     OFFSET(CPU, cpu_state, nf);

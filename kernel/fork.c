@@ -1,4 +1,6 @@
 #include <time.h>
+#include <sys/mman.h>
+#include "kernel/memory.h"
 #include <stddef.h>
 #include "debug.h"
 #include "kernel/task.h"
@@ -258,6 +260,32 @@ static dword_t clone_task(dword_t flags, addr_t stack, addr_t ptid, addr_t tls, 
     }
     runtime_process_event(flags & CLONE_THREAD_ ? "clone_thread" : "clone_process",task->pid,flags);
     CPU_RETVAL(task->cpu) = 0;
+
+    if (!src_cow) {
+        // deskrt child: back the fake-TSD island reads with a per-task guest
+        // page (slot 6 = tls_ptr, slot 11 = x18 — see cpu_state.fake_tsd_guest).
+        page_t tsd_page = 0;
+        for (page_t pg = 1; pg < 0x100; pg++) {
+            if (mem_pt(task->mem, pg) == NULL) { tsd_page = pg; break; }
+        }
+        if (tsd_page != 0) {
+            void *backing = mmap(NULL, PAGE_SIZE, PROT_READ | PROT_WRITE,
+                                 MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            if (backing != MAP_FAILED) {
+                write_wrlock(&task->mem->lock);
+                int err = pt_map(task->mem, tsd_page, 1, backing, 0, P_READ | P_WRITE);
+                write_wrunlock(&task->mem->lock);
+                if (err == 0) {
+                    uint64_t base = (uint64_t) tsd_page << PAGE_BITS;
+                    *(uint64_t *) ((char *) backing + 0x30) = task->cpu.tls_ptr;
+                    *(uint64_t *) ((char *) backing + 0x58) = task->cpu.regs[18];
+                    task->cpu.fake_tsd_guest = base;
+                } else {
+                    munmap(backing, PAGE_SIZE);
+                }
+            }
+        }
+    }
 
     struct vfork_info vfork;
     if (flags & CLONE_VFORK_) {

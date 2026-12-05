@@ -95,6 +95,13 @@ struct cpu_state {
 
     // ptrace PTRACE_SINGLESTEP: run exactly one instruction, then INT_DEBUG.
     bool single_step;
+
+    // deskrt emulated children of converted (native-first) binaries: their x18
+    // islands read Darwin TSD slots through TPIDRRO_EL0, which does not exist
+    // in emulation. The JIT instead hands out this GUEST address of a per-task
+    // fake TSD page whose slot 6 (0x30) holds the task's tls_ptr and slot 11
+    // (0x58) its x18, so the island's `and/ldr` sequence yields the right value.
+    uint64_t fake_tsd_guest;
 };
 
 #ifndef CPU_OFFSET

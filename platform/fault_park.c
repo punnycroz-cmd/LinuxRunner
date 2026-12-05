@@ -32,7 +32,7 @@ static char ish_runtime_fault_text[1024];
 // Breadcrumb ring: last N handler decisions for post-mortem via
 // ish_runtime_fault_info(). Written lock-free inside the handler.
 #define PARK_LOG 12
-static char park_log[PARK_LOG][96];
+static char park_log[PARK_LOG][128];
 static volatile sig_atomic_t park_log_next = 0;
 
 // Post-mortem channel: breadcrumbs also append to a file under the app's
@@ -68,9 +68,11 @@ void ish_fault_log(int sig, const siginfo_t *info, void *context, const char *ta
     int n = __sync_fetch_and_add(&park_log_next, 1);
     if (n >= PARK_LOG)
         return;
-    int len = snprintf(park_log[n], sizeof park_log[n], "FAULTLOG %d:%s sig=%d code=%d pc=%#llx cur=%p",
+    int len = snprintf(park_log[n], sizeof park_log[n], "FAULTLOG %d:%s sig=%d code=%d pc=%#llx addr=%#llx sp=%#llx cur=%p",
              n, tag, sig, info ? info->si_code : -999,
              uc ? (unsigned long long) host_ctx_aarch64_pc(uc) : 0,
+             info ? (unsigned long long) info->si_addr : 0,
+             uc ? (unsigned long long) host_ctx_aarch64_sp(uc) : 0,
              (void *) current);
     // stderr lands in the device syslog — readable post-mortem via idevicesyslog.
     if (len > 0) { park_log[n][len-1] = '\n'; (void)!write(2, park_log[n], (size_t)len); park_log_write_file(park_log[n], len); }

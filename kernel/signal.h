@@ -163,6 +163,9 @@ void deliver_signal(struct task *task, int sig, struct siginfo_ info);
 bool try_self_signal(int sig);
 // send a signal to all processes in a group, could return ESRCH
 int send_group_signal(dword_t pgid, int sig, struct siginfo_ info);
+// pick the thread in task's group that should take a process-directed signal
+// (unblocked or sigwait'ing); caller holds pids_lock
+struct task *process_signal_target(struct task *task, int sig);
 // check for and deliver pending signals on current
 // must be called without pids_lock, current->group->lock, or current->sighand->lock
 void receive_signals(void);

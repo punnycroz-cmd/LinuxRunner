@@ -241,7 +241,12 @@ noreturn void do_exit(int status) {
             };
             waitid_decode_status(&info);
             if (leader->exit_signal != 0)
-                send_signal(parent, leader->exit_signal, info);
+                // SIGCHLD is process-directed: route it like kill() does, to a
+                // thread that wants it. Pinning it to the leader stranded it
+                // when the leader blocked it and a signal-worker thread was
+                // sigwait'ing (node/libuv's model — children never reaped).
+                send_signal(process_signal_target(parent, leader->exit_signal),
+                            leader->exit_signal, info);
         }
 
         if (parent != NULL && exit_hook != NULL)

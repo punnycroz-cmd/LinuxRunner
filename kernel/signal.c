@@ -10,6 +10,8 @@
 #include "kernel/vdso.h"
 #include "emu/interrupt.h"
 #include "fs/poll.h"
+#include <fcntl.h>
+#include <unistd.h>
 
 #if is_gcc(9)
 #pragma GCC diagnostic ignored "-Waddress-of-packed-member"
@@ -190,6 +192,22 @@ void send_signal(struct task *task, int sig, struct siginfo_ info) {
         // This reduces signal delivery latency from ~1024 to ~1 gadget.
         cpu_poke(&task->cpu);
     }
+    if (sig == 17 /*SIGCHLD*/) {
+        char p[512]; const char *e = getenv("TMPDIR");
+        snprintf(p, sizeof p, "%sdeskrt-diag.txt", e != NULL ? e : "/tmp/");
+        int d = open(p, O_WRONLY | O_CREAT | O_APPEND, 0644);
+        if (d >= 0) {
+            char b[200];
+            int n = snprintf(b, sizeof b,
+                "[sigchld->pid=%d pend=%llx blk=%llx wait=%llx act=%d]\r\n",
+                task->pid, (unsigned long long) task->pending,
+                (unsigned long long) task->blocked,
+                (unsigned long long) task->waiting,
+                signal_action(sighand, sig));
+            if (n > 0) (void) !write(d, b, (size_t) n);
+            close(d);
+        }
+    }
     unlock(&sighand->lock);
 
     if (sig == SIGCONT_ || sig == SIGKILL_) {
@@ -213,7 +231,6 @@ bool try_self_signal(int sig) {
     return can_send;
 }
 
-static struct task *process_signal_target(struct task *task, int sig);
 int send_group_signal(dword_t pgid, int sig, struct siginfo_ info) {
     lock(&pids_lock);
     struct pid *pid = pid_get(pgid);
@@ -1349,7 +1366,7 @@ int_t sys_rt_sigtimedwait(addr_t set_addr, addr_t info_addr, addr_t timeout_addr
 static bool thread_wants_signal_locked(struct task *t, int sig) {
     return !t->zombie && !t->exiting && !sigset_has(t->blocked & ~t->waiting, sig);
 }
-static struct task *process_signal_target(struct task *task, int sig) {
+struct task *process_signal_target(struct task *task, int sig) {
     if (sig == 0 || !signal_is_blockable(sig) || task->sighand == NULL || task->group == NULL)
         return task;
     struct task *target = task;

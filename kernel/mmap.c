@@ -73,7 +73,8 @@ struct mm *mm_copy_cow(struct mm *mm, int mark_src) {
     memset(&new_mm->mem.lock, 0, sizeof(new_mm->mem.lock));
     new_mm->refcount = 1;
     mem_init(&new_mm->mem);
-    fd_retain(new_mm->exefile);
+    if (new_mm->exefile != NULL)
+        fd_retain(new_mm->exefile);
     if (ipc_shm_mm_copy(mm, new_mm) < 0) {
         write_wrunlock(&mm->mem.lock);
         mm_release(new_mm);

@@ -138,6 +138,7 @@ struct fiber_block {
 // High-bit tracing: detect emulation bugs that leave bits 32+ dirty in guest regs
 extern volatile bool g_trace_highbits;
 extern unsigned long ish_deskrt_svc_entry;
+extern int ish_diag_watch_pid;
 
 // Optional per-guest-PC trace hooks (used for targeted replay debugging).
 extern volatile bool g_trace_guest_pc;

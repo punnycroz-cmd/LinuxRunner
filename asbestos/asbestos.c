@@ -608,6 +608,7 @@ void jit_watch_write_hit(struct cpu_state *cpu, addr_t store_addr, unsigned long
 // Treat it exactly like `svc`: syscall nr is already in x8, and the blr return
 // address in x30 is the continuation pc. Registered by the host process.
 unsigned long ish_deskrt_svc_entry = 0;
+int ish_diag_watch_pid = 0;   // deskrt: log first block entries of this guest pid
 
 void jit_highbit_alert(struct cpu_state *cpu) {
     static int reported = 0;
@@ -1354,6 +1355,23 @@ static int cpu_step_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
         }
 
         addr_t ip = CPU_IP(&frame->cpu);
+        if (ish_diag_watch_pid != 0) {
+            static _Thread_local int bt_log_left = 60;
+            if (bt_log_left > 0 && current_pid() == ish_diag_watch_pid) {
+                bt_log_left--;
+                char pth[512]; const char *e = getenv("TMPDIR");
+                snprintf(pth, sizeof pth, "%sdeskrt-diag.txt", e != NULL ? e : "/tmp/");
+                int fd = open(pth, O_WRONLY | O_CREAT | O_APPEND, 0644);
+                if (fd >= 0) {
+                    char b[140];
+                    int n = snprintf(b, sizeof b, "[blk pid=%d ip=%llx x8=%llx]\r\n",
+                                     current_pid(), (unsigned long long) ip,
+                                     (unsigned long long) frame->cpu.regs[8]);
+                    if (n > 0) (void) !write(fd, b, (size_t) n);
+                    close(fd);
+                }
+            }
+        }
 #ifdef GUEST_ARM64
         // Optional bounded block-entry diagnostics, numeric register metadata
         // only. No instruction semantics change and no guest buffer capture.

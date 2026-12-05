@@ -91,6 +91,7 @@ struct offload_entry {
     native_handler_func handler; // legacy in-process execution
     native_cooperative_handler_func cooperative;
     native_task_handler_func task_handler;
+    native_task_accept_func task_accept;
 };
 
 static struct offload_entry offload_entries[NATIVE_OFFLOAD_MAX];
@@ -210,16 +211,21 @@ int native_offload_add_cooperative_handler(const char *name,
     return 0;
 }
 
-int native_offload_add_task_handler(const char *guest_name,
-        native_task_handler_func handler) {
+int native_offload_add_task_handler2(const char *guest_name,
+        native_task_accept_func accept, native_task_handler_func handler) {
     if (atomic_load_explicit(&registry_frozen, memory_order_acquire) ||
             !guest_name || !*guest_name || !handler || offload_count >= NATIVE_OFFLOAD_MAX) return -1;
     char *copy = strdup(guest_name);
     if (!copy) return -1;
     offload_entries[offload_count++] = (struct offload_entry) {
-        .guest_name = copy, .task_handler = handler,
+        .guest_name = copy, .task_handler = handler, .task_accept = accept,
     };
     return 0;
+}
+
+int native_offload_add_task_handler(const char *guest_name,
+        native_task_handler_func handler) {
+    return native_offload_add_task_handler2(guest_name, NULL, handler);
 }
 
 // Internal: find entry by guest binary basename
@@ -783,10 +789,13 @@ rollback:
 // the runtime's syscalls resolve them through the kernel fs). envp is the
 // packed environment block owned by the exec frame.
 static int exec_task_handler(native_task_handler_func handler,
+                        native_task_accept_func accept,
                         const char *guest_file, size_t argc, const char *argv,
                         const char *envp) {
     if (!handler || !guest_file || !argv || argc == 0 || argc > INT_MAX ||
             argc > SIZE_MAX / sizeof(char *) - 1) return _EINVAL;
+    // Refuse before committing: the guest falls back to emulated exec.
+    if (accept != NULL && !accept()) return _ENOEXEC;
     char **args = calloc(argc + 1, sizeof(char *));
     if (!args) return _ENOMEM;
     int err = _ENOMEM;
@@ -993,7 +1002,8 @@ int native_offload_exec(const char *native_path,
     // Check for in-process handler first (works on iOS and macOS)
     struct offload_entry *entry = offload_find(guest_file);
     if (entry && entry->task_handler)
-        return exec_task_handler(entry->task_handler, guest_file, argc, argv, envp);
+        return exec_task_handler(entry->task_handler, entry->task_accept,
+                                 guest_file, argc, argv, envp);
     if (entry && entry->cooperative)
         return exec_cooperative(entry->cooperative, guest_file, argc, argv, envp);
     if (entry && entry->handler)

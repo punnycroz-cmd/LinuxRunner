@@ -105,6 +105,13 @@ typedef int (*native_task_handler_func)(int argc, char **argv,
         const char *envp, struct task *owner);
 int native_offload_add_task_handler(const char *guest_name,
         native_task_handler_func handler);
+// Optional admission check, invoked before the exec commits (before exec
+// semantics apply). Returning false makes execve fall back to the emulated
+// path — e.g. a nested spawn while the single runtime instance is busy, where
+// queueing would deadlock the parent waiting on this child.
+typedef bool (*native_task_accept_func)(void);
+int native_offload_add_task_handler2(const char *guest_name,
+        native_task_accept_func accept, native_task_handler_func handler);
 struct native_fs_context *native_handler_fs(struct native_handler_context *context);
 // Streams: connected TCP sockets only (actual guest socket fdops, INET/INET6).
 // No shared O_NONBLOCK mutation, borrowed host fd, TTY/file/pipe fallback or

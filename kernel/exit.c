@@ -69,6 +69,18 @@ static struct task *find_new_parent(struct task *task) {
 }
 
 noreturn void do_exit(int status) {
+    {
+        extern void ish_diag_write(const char *);
+        static _Thread_local int ex_log_left = 10;
+        if (ex_log_left-- > 0) {
+            char eb[140];
+            snprintf(eb, sizeof eb, "[gexit pid=%d code=%x pc=%llx]\r\n",
+                     current != NULL ? current->pid : -1, (unsigned) status,
+                     current != NULL ? (unsigned long long) current->cpu.pc : 0ull);
+            ish_diag_write(eb);
+        }
+    }
+
 #ifdef GUEST_ARM64
     arm64_fusion_stats_dump_if_enabled();
     arm64_block_stats_dump_if_enabled();

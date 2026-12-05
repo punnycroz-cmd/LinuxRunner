@@ -1,4 +1,6 @@
 #include <string.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <errno.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -499,6 +501,22 @@ int ipc_trace_dump(char *status, size_t size) {
     return 0;
 }
 
+
+// deskrt fork-child debugging: cheap persistent trace into the same diag file
+// the deskrt runtime uses (no stdio dependence, survives crashes).
+void ish_diag_write(const char *s);
+void ish_diag_write(const char *s) {
+    static char path[512];
+    static int have_path = 0;
+    if (!have_path) {
+        const char *e = getenv("TMPDIR");
+        snprintf(path, sizeof path, "%sdeskrt-diag.txt", e != NULL ? e : "/tmp/");
+        have_path = 1;
+    }
+    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (fd >= 0) { (void) !write(fd, s, strlen(s)); close(fd); }
+}
+
 void handle_interrupt(int interrupt) {
     static atomic_uint unsupported_counts[512];
     struct cpu_state *cpu = &current->cpu;
@@ -791,6 +809,17 @@ void handle_interrupt(int interrupt) {
         // address must deliver SIGSEGV; never fabricate neighboring heap data
         // or unwind application-specific frames to conceal guest corruption.
         if (ptr == NULL) {
+            {
+                extern void ish_diag_write(const char *);
+                static _Thread_local int gf_log_left = 8;
+                if (gf_log_left-- > 0) {
+                    char gb[160];
+                    snprintf(gb, sizeof gb, "[gfault pid=%d addr=%llx pc=%llx wr=%d]\r\n",
+                             current->pid, (unsigned long long) cpu->segfault_addr,
+                             (unsigned long long) cpu->pc, (int) cpu->segfault_was_write);
+                    ish_diag_write(gb);
+                }
+            }
             struct siginfo_ info = {
                 .code = mem_segv_reason(current->mem, cpu->segfault_addr),
                 .fault.addr = cpu->segfault_addr,

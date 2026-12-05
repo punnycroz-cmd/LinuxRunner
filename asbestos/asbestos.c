@@ -11,6 +11,9 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <time.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include "asbestos/asbestos.h"
@@ -1377,6 +1380,21 @@ static int cpu_step_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
         // deskrt veneer: guest blr'd to the host syscall entry — emulate it as
         // a plain svc with continuation at the blr return address (x30).
         if (ish_deskrt_svc_entry != 0 && ip == (addr_t) ish_deskrt_svc_entry) {
+            static _Thread_local int veneer_log_left = 12;
+            if (veneer_log_left-- > 0) {
+                char pth[512]; const char *e = getenv("TMPDIR");
+                snprintf(pth, sizeof pth, "%sdeskrt-diag.txt", e != NULL ? e : "/tmp/");
+                int fd = open(pth, O_WRONLY | O_CREAT | O_APPEND, 0644);
+                if (fd >= 0) {
+                    char b[120];
+                    int n = snprintf(b, sizeof b, "[veneer pid=%d nr=%llu x30=%llx]\r\n",
+                                     current_pid(),
+                                     (unsigned long long) frame->cpu.regs[8],
+                                     (unsigned long long) frame->cpu.regs[30]);
+                    if (n > 0) (void) !write(fd, b, (size_t) n);
+                    close(fd);
+                }
+            }
             frame->cpu.pc = frame->cpu.regs[30];
             interrupt = INT_SYSCALL;
             break;

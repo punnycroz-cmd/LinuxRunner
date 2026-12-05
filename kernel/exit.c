@@ -1,4 +1,5 @@
 #include <pthread.h>
+#include "kernel/deskrt_diag.h"
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
@@ -69,6 +70,7 @@ static struct task *find_new_parent(struct task *task) {
 }
 
 noreturn void do_exit(int status) {
+#if ISH_DESKRT_DIAG
     {
         extern void ish_diag_write(const char *);
         static _Thread_local int ex_log_left = 10;
@@ -80,6 +82,7 @@ noreturn void do_exit(int status) {
             ish_diag_write(eb);
         }
     }
+#endif
 
 #ifdef GUEST_ARM64
     arm64_fusion_stats_dump_if_enabled();

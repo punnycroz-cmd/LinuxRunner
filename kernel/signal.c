@@ -3,6 +3,7 @@
 #include <signal.h>
 #include <stdio.h>
 #include "kernel/calls.h"
+#include "kernel/deskrt_diag.h"
 #include "kernel/signal.h"
 #include "kernel/ptrace.h"
 #include "kernel/task.h"
@@ -192,6 +193,7 @@ void send_signal(struct task *task, int sig, struct siginfo_ info) {
         // This reduces signal delivery latency from ~1024 to ~1 gadget.
         cpu_poke(&task->cpu);
     }
+#if ISH_DESKRT_DIAG
     if (sig == 17 /*SIGCHLD*/) {
         char p[512]; const char *e = getenv("TMPDIR");
         snprintf(p, sizeof p, "%sdeskrt-diag.txt", e != NULL ? e : "/tmp/");
@@ -208,6 +210,7 @@ void send_signal(struct task *task, int sig, struct siginfo_ info) {
             close(d);
         }
     }
+#endif
     unlock(&sighand->lock);
 
     if (sig == SIGCONT_ || sig == SIGKILL_) {

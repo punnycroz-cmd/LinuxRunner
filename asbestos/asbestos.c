@@ -5,6 +5,7 @@
 #include <malloc/malloc.h>
 #endif
 #include "debug.h"
+#include "kernel/deskrt_diag.h"
 #include <signal.h>
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -1355,6 +1356,7 @@ static int cpu_step_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
         }
 
         addr_t ip = CPU_IP(&frame->cpu);
+#if ISH_DESKRT_DIAG
         if (ish_diag_watch_pid != 0) {
             static _Thread_local int bt_log_left = 60;
             if (bt_log_left > 0 && current_pid() == ish_diag_watch_pid) {
@@ -1372,6 +1374,7 @@ static int cpu_step_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
                 }
             }
         }
+#endif
 #ifdef GUEST_ARM64
         // Optional bounded block-entry diagnostics, numeric register metadata
         // only. No instruction semantics change and no guest buffer capture.
@@ -1398,6 +1401,7 @@ static int cpu_step_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
         // deskrt veneer: guest blr'd to the host syscall entry — emulate it as
         // a plain svc with continuation at the blr return address (x30).
         if (ish_deskrt_svc_entry != 0 && ip == (addr_t) ish_deskrt_svc_entry) {
+#if ISH_DESKRT_DIAG
             static _Thread_local int veneer_log_left = 12;
             if (veneer_log_left-- > 0) {
                 char pth[512]; const char *e = getenv("TMPDIR");
@@ -1413,6 +1417,7 @@ static int cpu_step_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
                     close(fd);
                 }
             }
+#endif
             frame->cpu.pc = frame->cpu.regs[30];
             interrupt = INT_SYSCALL;
             break;

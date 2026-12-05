@@ -35,6 +35,21 @@ static char ish_runtime_fault_text[1024];
 static char park_log[PARK_LOG][128];
 static volatile sig_atomic_t park_log_next = 0;
 
+// FP chain walk for the fault log: bounded, only follows fps that stay inside
+// a plausible live-stack window (above sp, below sp+8MiB, 16-aligned) so a
+// corrupt chain degrades to truncation, not a recursive fault.
+static int park_frame_walk(ucontext_t *uc, uintptr_t out[/*8*/]) {
+    uintptr_t sp = (uintptr_t) host_ctx_aarch64_sp(uc);
+    uintptr_t fp = (uintptr_t) host_ctx_aarch64_fp(uc);
+    int n = 0;
+    while (n < 8 && fp > sp && fp < sp + (8u << 20) && (fp & 0xf) == 0) {
+        uintptr_t lr = ((uintptr_t *) fp)[1];
+        out[n++] = lr;
+        fp = ((uintptr_t *) fp)[0];
+    }
+    return n;
+}
+
 // Post-mortem channel: breadcrumbs also append to a file under the app's
 // temporary dir, which survives the process and is readable via devicectl copy.
 // Path resolved lazily at first use (async-signal-unsafe confstr/open, but this
@@ -68,12 +83,19 @@ void ish_fault_log(int sig, const siginfo_t *info, void *context, const char *ta
     int n = __sync_fetch_and_add(&park_log_next, 1);
     if (n >= PARK_LOG)
         return;
-    int len = snprintf(park_log[n], sizeof park_log[n], "FAULTLOG %d:%s sig=%d code=%d pc=%#llx addr=%#llx sp=%#llx cur=%p",
+    uintptr_t bt[8] = {0};
+    int nbt = uc ? park_frame_walk(uc, bt) : 0;
+    int len = snprintf(park_log[n], sizeof park_log[n],
+             "FAULTLOG %d:%s sig=%d code=%d pc=%#llx addr=%#llx sp=%#llx lr=%#llx bt=%llx,%llx,%llx,%llx cur=%p",
              n, tag, sig, info ? info->si_code : -999,
              uc ? (unsigned long long) host_ctx_aarch64_pc(uc) : 0,
              info ? (unsigned long long) info->si_addr : 0,
              uc ? (unsigned long long) host_ctx_aarch64_sp(uc) : 0,
+             uc ? (unsigned long long) host_ctx_aarch64_lr(uc) : 0,
+             (unsigned long long) bt[0], (unsigned long long) bt[1],
+             (unsigned long long) bt[2], (unsigned long long) bt[3],
              (void *) current);
+    (void) nbt;
     // stderr lands in the device syslog — readable post-mortem via idevicesyslog.
     if (len > 0) { park_log[n][len-1] = '\n'; (void)!write(2, park_log[n], (size_t)len); park_log_write_file(park_log[n], len); }
 #else

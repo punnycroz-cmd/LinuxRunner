@@ -90,6 +90,7 @@ struct offload_entry {
     char *native_path;           // NULL if using handler
     native_handler_func handler; // legacy in-process execution
     native_cooperative_handler_func cooperative;
+    native_task_handler_func task_handler;
 };
 
 static struct offload_entry offload_entries[NATIVE_OFFLOAD_MAX];
@@ -209,6 +210,18 @@ int native_offload_add_cooperative_handler(const char *name,
     return 0;
 }
 
+int native_offload_add_task_handler(const char *guest_name,
+        native_task_handler_func handler) {
+    if (atomic_load_explicit(&registry_frozen, memory_order_acquire) ||
+            !guest_name || !*guest_name || !handler || offload_count >= NATIVE_OFFLOAD_MAX) return -1;
+    char *copy = strdup(guest_name);
+    if (!copy) return -1;
+    offload_entries[offload_count++] = (struct offload_entry) {
+        .guest_name = copy, .task_handler = handler,
+    };
+    return 0;
+}
+
 // Internal: find entry by guest binary basename
 static struct offload_entry *offload_find(const char *guest_path) {
     if (offload_count == 0)
@@ -216,8 +229,17 @@ static struct offload_entry *offload_find(const char *guest_path) {
     const char *base = strrchr(guest_path, '/');
     base = base ? base + 1 : guest_path;
     for (int i = 0; i < offload_count; i++) {
-        if (strcmp(base, offload_entries[i].guest_name) == 0)
+        const char *name = offload_entries[i].guest_name;
+        // A registered name containing '/' pins the absolute guest path
+        // exactly; a bare name keeps matching any path's basename. This lets
+        // an app offload /usr/local/bin/node (native lane) without hijacking
+        // /usr/bin/node (the emulated fallback).
+        if (strchr(name, '/') != NULL) {
+            if (strcmp(guest_path, name) == 0)
+                return &offload_entries[i];
+        } else if (strcmp(base, name) == 0) {
             return &offload_entries[i];
+        }
     }
     return NULL;
 }
@@ -755,8 +777,40 @@ rollback:
 }
 
 // --- Explicit guest-context execution; isolated from all legacy host paths ---
+// Lean task-handler execution: the runtime behind the handler drives the
+// kernel task itself, so there is no stdio forwarding, no fs context and no
+// deadline budget here. argv strings pass through untranslated (guest paths —
+// the runtime's syscalls resolve them through the kernel fs). envp is the
+// packed environment block owned by the exec frame.
+static int exec_task_handler(native_task_handler_func handler,
+                        const char *guest_file, size_t argc, const char *argv,
+                        const char *envp) {
+    if (!handler || !guest_file || !argv || argc == 0 || argc > INT_MAX ||
+            argc > SIZE_MAX / sizeof(char *) - 1) return _EINVAL;
+    char **args = calloc(argc + 1, sizeof(char *));
+    if (!args) return _ENOMEM;
+    int err = _ENOMEM;
+    const char *p = argv;
+    for (size_t i = 0; i < argc; i++) {
+        args[i] = strdup(p);
+        if (!args[i]) goto rollback;
+        p += strlen(p) + 1;
+    }
+    apply_exec_semantics(guest_file);
+    {
+        int ret = handler((int)argc, args, envp, current);
+        native_free_string_array(args);
+        do_exit((ret & 0xff) << 8);
+    }
+    __builtin_unreachable();
+rollback:
+    native_free_string_array(args);
+    return err;
+}
+
 static int exec_cooperative(native_cooperative_handler_func handler,
-        const char *guest_file, size_t argc, const char *argv) {
+        const char *guest_file, size_t argc, const char *argv,
+        const char *envp) {
     if (!handler || !guest_file || !argv || argc == 0 || argc > INT_MAX ||
             argc > SIZE_MAX / sizeof(char *) - 1) return _EINVAL;
     // A sibling exit_group could detach resources from an in-process caller.
@@ -773,7 +827,7 @@ static int exec_cooperative(native_cooperative_handler_func handler,
     char **args = calloc(argc + 1, sizeof(char *));
     if (!args) return _ENOMEM;
     struct native_handler_context context = {
-        .owner = current, .thread = pthread_self(),
+        .owner = current, .thread = pthread_self(), .envp = envp,
     };
     int err = _ENOMEM;
     const char *p = argv;
@@ -938,8 +992,10 @@ int native_offload_exec(const char *native_path,
     if (virtual_file) return _EOPNOTSUPP;
     // Check for in-process handler first (works on iOS and macOS)
     struct offload_entry *entry = offload_find(guest_file);
+    if (entry && entry->task_handler)
+        return exec_task_handler(entry->task_handler, guest_file, argc, argv, envp);
     if (entry && entry->cooperative)
-        return exec_cooperative(entry->cooperative, guest_file, argc, argv);
+        return exec_cooperative(entry->cooperative, guest_file, argc, argv, envp);
     if (entry && entry->handler)
         return exec_handler(entry->handler, guest_file, argc, argv, envp);
 

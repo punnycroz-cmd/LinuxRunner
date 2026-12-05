@@ -91,6 +91,20 @@ typedef int (*native_cooperative_handler_func)(int argc, char **argv,
         struct native_handler_context *context);
 int native_offload_add_cooperative_handler(const char *guest_name,
         native_cooperative_handler_func handler);
+
+// Task handlers: leanest in-process execution for runtimes that drive the
+// kernel task themselves (e.g. deskrt native guests). The handler runs on the
+// exec'ing guest thread with the task's fd table/cwd/pgroup exactly as the
+// shell set them up — no stdio forwarding, no host path translation, no io
+// budget machinery. `owner` is the exec'ing kernel task; `envp` is the packed
+// double-NUL-terminated environment copied from guest memory, valid for the
+// duration of the call. The handler must block until the program finishes;
+// its return value becomes the guest exit code (do_exit follows).
+struct task;
+typedef int (*native_task_handler_func)(int argc, char **argv,
+        const char *envp, struct task *owner);
+int native_offload_add_task_handler(const char *guest_name,
+        native_task_handler_func handler);
 struct native_fs_context *native_handler_fs(struct native_handler_context *context);
 // Streams: connected TCP sockets only (actual guest socket fdops, INET/INET6).
 // No shared O_NONBLOCK mutation, borrowed host fd, TTY/file/pipe fallback or

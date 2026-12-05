@@ -599,6 +599,13 @@ void c_watch_write_hit(addr_t addr, const char *caller) { (void)addr; (void)call
 void jit_watch_write_hit(struct cpu_state *cpu, addr_t store_addr, unsigned long *code_ptr) {
     (void)cpu; (void)store_addr; (void)code_ptr;
 }
+// deskrt veneer hook: a native deskrt guest rewrites every guest `svc` into
+// `blr <host deskrt_syscall_entry>`. When a forked child of such a guest runs
+// emulated (private COW mm), its indirect branch lands on that host address.
+// Treat it exactly like `svc`: syscall nr is already in x8, and the blr return
+// address in x30 is the continuation pc. Registered by the host process.
+unsigned long ish_deskrt_svc_entry = 0;
+
 void jit_highbit_alert(struct cpu_state *cpu) {
     static int reported = 0;
     if (reported++)
@@ -1364,6 +1371,14 @@ static int cpu_step_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
         if (ip == 0) {
             frame->cpu.segfault_addr = 0;
             interrupt = INT_GPF;
+            break;
+        }
+
+        // deskrt veneer: guest blr'd to the host syscall entry — emulate it as
+        // a plain svc with continuation at the blr return address (x30).
+        if (ish_deskrt_svc_entry != 0 && ip == (addr_t) ish_deskrt_svc_entry) {
+            frame->cpu.pc = frame->cpu.regs[30];
+            interrupt = INT_SYSCALL;
             break;
         }
 

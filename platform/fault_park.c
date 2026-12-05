@@ -86,14 +86,15 @@ void ish_fault_log(int sig, const siginfo_t *info, void *context, const char *ta
     uintptr_t bt[8] = {0};
     int nbt = uc ? park_frame_walk(uc, bt) : 0;
     int len = snprintf(park_log[n], sizeof park_log[n],
-             "FAULTLOG %d:%s sig=%d code=%d pc=%#llx addr=%#llx sp=%#llx lr=%#llx bt=%llx,%llx,%llx,%llx cur=%p",
+             "FAULTLOG %d:%s sig=%d code=%d pc=%#llx addr=%#llx sp=%#llx lr=%#llx fp=%#llx x28=%#llx bt=%llx,%llx cur=%p",
              n, tag, sig, info ? info->si_code : -999,
              uc ? (unsigned long long) host_ctx_aarch64_pc(uc) : 0,
              info ? (unsigned long long) info->si_addr : 0,
              uc ? (unsigned long long) host_ctx_aarch64_sp(uc) : 0,
              uc ? (unsigned long long) host_ctx_aarch64_lr(uc) : 0,
+             uc ? (unsigned long long) host_ctx_aarch64_fp(uc) : 0,
+             uc ? (unsigned long long) host_ctx_aarch64_reg(uc, 28) : 0,
              (unsigned long long) bt[0], (unsigned long long) bt[1],
-             (unsigned long long) bt[2], (unsigned long long) bt[3],
              (void *) current);
     (void) nbt;
     // stderr lands in the device syslog — readable post-mortem via idevicesyslog.

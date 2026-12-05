@@ -13,7 +13,7 @@ enum ish_fault_result ish_app_native_fault_recover(int sig,
 }
 
 #if defined(__aarch64__)
-static struct sigaction previous_segv, previous_bus, previous_ill;
+static struct sigaction previous_segv, previous_bus, previous_ill, previous_abrt, previous_trap;
 static pthread_once_t install_once = PTHREAD_ONCE_INIT;
 static int install_error;
 
@@ -33,6 +33,8 @@ static void default_fault(int sig, const siginfo_t *info) {
 static const struct sigaction *previous_for(int sig) {
     if (sig == SIGBUS) return &previous_bus;
     if (sig == SIGILL) return &previous_ill;
+    if (sig == SIGABRT) return &previous_abrt;
+    if (sig == SIGTRAP) return &previous_trap;
     return &previous_segv;
 }
 
@@ -110,6 +112,14 @@ static void install_handler(void) {
         sigaction(SIGSEGV, &previous_segv, NULL);
         sigaction(SIGBUS, &previous_bus, NULL);
     }
+    // SIGABRT/SIGTRAP are how a dying guest (V8 OOM abort, CHECK failures)
+    // used to kill the whole app. They are software-raised rather than
+    // hardware faults, so the gadget-recovery path never claims them, but
+    // the deskrt checkpoint / fault-park path treats them like any other
+    // guest-thread death. Host threads still fall through to the previous
+    // disposition unchanged.
+    install_one(SIGABRT, &templated, &previous_abrt);
+    install_one(SIGTRAP, &templated, &previous_trap);
     // Post-install note: who is now installed vs the captured previous chain.
     char note[200];
     struct sigaction cur = {0};
@@ -126,8 +136,8 @@ const char *ish_fault_handlers_desc(void) {
     static char desc[256];
     struct sigaction cur = {0};
     int off = 0;
-    int sigs[3] = { SIGSEGV, SIGBUS, SIGILL };
-    for (int i = 0; i < 3; i++) {
+    int sigs[5] = { SIGSEGV, SIGBUS, SIGILL, SIGABRT, SIGTRAP };
+    for (int i = 0; i < 5; i++) {
         memset(&cur, 0, sizeof cur);
         sigaction(sigs[i], NULL, &cur);
         off += snprintf(desc + off, sizeof desc - off, "sig%d=%p%s ", sigs[i],

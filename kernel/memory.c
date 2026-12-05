@@ -821,6 +821,58 @@ int pt_copy_on_write(struct mem *src, struct mem *dst, page_t start, page_t page
     return 0;
 }
 
+// deskrt fork children: the parent runs natively and writes straight into the
+// shared backing without ever touching the pagetable, so lazy copy-on-write
+// cannot freeze the child's view — the parent keeps mutating every "shared"
+// writable page under the child (same stack, same heap) and the child reads
+// corruption. Copy every writable private page eagerly instead; read-only and
+// shared entries stay shared by reference as in pt_copy_on_write.
+int pt_copy_eager(struct mem *src, struct mem *dst, page_t start, page_t pages) {
+    for (page_t page = start; page < start + pages; mem_next_page(src, &page)) {
+        struct pt_entry *entry = mem_pt(src, page);
+        if (entry == NULL)
+            continue;
+        if (pt_unmap_always(dst, page, 1) < 0)
+            return -1;
+        struct pt_entry *dst_entry = mem_pt_new(dst, page);
+        if ((entry->flags & (P_WRITE | P_SHARED)) == P_WRITE) {
+            struct guest_page_slab *pool = NULL;
+            void *copy = guest_page_allocate(real_page_size, PAGE_SIZE, &pool);
+            if (copy == MAP_FAILED)
+                return _ENOMEM;
+            memcpy(copy, (char *) entry->data->data + entry->offset, PAGE_SIZE);
+            struct data *data = malloc(sizeof(struct data));
+            if (data == NULL) {
+                guest_page_release(pool, copy, PAGE_SIZE);
+                return _ENOMEM;
+            }
+            *data = (struct data) {
+                .data = copy,
+                .page_pool = pool,
+                .size = PAGE_SIZE,
+                .refcount = 1,
+                .host_fd = -1,
+                .borrowed = false,
+            };
+            if (entry->data->fd != NULL)
+                data->fd = fd_retain(entry->data->fd);
+            data->file_offset = entry->data->file_offset + entry->offset - entry->data->mapping_offset;
+            data->mapping_offset = 0;
+            data->name = entry->data->name;
+            dst_entry->data = data;
+            dst_entry->offset = 0;
+            dst_entry->flags = entry->flags;
+        } else {
+            entry->data->refcount++;
+            dst_entry->data = entry->data;
+            dst_entry->offset = entry->offset;
+            dst_entry->flags = entry->flags;
+        }
+    }
+    mem_changed(dst);
+    return 0;
+}
+
 static void mem_changed(struct mem *mem) {
     __atomic_add_fetch(&mem->mmu.changes, 1, __ATOMIC_RELEASE);
 }

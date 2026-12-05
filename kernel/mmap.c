@@ -80,7 +80,13 @@ struct mm *mm_copy_cow(struct mm *mm, int mark_src) {
         mm_release(new_mm);
         return NULL;
     }
-    pt_copy_on_write(&mm->mem, &new_mm->mem, 0, MEM_PAGES, mark_src);
+    // deskrt clone (mark_src=0): the parent executes natively and never faults
+    // through the pagetable, so its writes can't be copy-on-write intercepted —
+    // freeze the child's view by copying every writable page eagerly instead.
+    if (mark_src)
+        pt_copy_on_write(&mm->mem, &new_mm->mem, 0, MEM_PAGES, 1);
+    else
+        pt_copy_eager(&mm->mem, &new_mm->mem, 0, MEM_PAGES);
     write_wrunlock(&mm->mem.lock);
     return new_mm;
 }

@@ -75,7 +75,7 @@ static struct tgroup *tgroup_copy(struct tgroup *old_group) {
     return group;
 }
 
-static int copy_task(struct task *task, dword_t flags, addr_t stack, addr_t ptid_addr, addr_t tls_addr, addr_t ctid_addr) {
+static int copy_task(struct task *task, dword_t flags, addr_t stack, addr_t ptid_addr, addr_t tls_addr, addr_t ctid_addr, int src_cow) {
     task->vfork = NULL;
     if (stack != 0)
         CPU_SP(task->cpu) = stack;
@@ -85,7 +85,7 @@ static int copy_task(struct task *task, dword_t flags, addr_t stack, addr_t ptid
     if (flags & CLONE_VM_) {
         mm_retain(mm);
     } else {
-        task_set_mm(task, mm_copy(mm));
+        task_set_mm(task, mm_copy_cow(mm, src_cow));
     }
 
     if (flags & CLONE_FILES_) {
@@ -179,17 +179,25 @@ fail_free_mem:
     return err;
 }
 
-static dword_t clone_task(dword_t flags, addr_t stack, addr_t ptid, addr_t tls, addr_t ctid, addr_t pidfd_addr);
+static dword_t clone_task(dword_t flags, addr_t stack, addr_t ptid, addr_t tls, addr_t ctid, addr_t pidfd_addr, int src_cow);
 
 // clone(2): with CLONE_PIDFD the pidfd is returned through the parent_tid
 // slot, so it cannot be combined with CLONE_PARENT_SETTID.
 dword_t sys_clone(dword_t flags, addr_t stack, addr_t ptid, addr_t tls, addr_t ctid) {
     if ((flags & CLONE_PIDFD_) && (flags & CLONE_PARENT_SETTID_))
         return _EINVAL;
-    return clone_task(flags, stack, ptid, tls, ctid, (flags & CLONE_PIDFD_) ? ptid : 0);
+    return clone_task(flags, stack, ptid, tls, ctid, (flags & CLONE_PIDFD_) ? ptid : 0, 1);
 }
 
-static dword_t clone_task(dword_t flags, addr_t stack, addr_t ptid, addr_t tls, addr_t ctid, addr_t pidfd_addr) {
+// deskrt entry: a native guest's process-clone becomes an emulated child.
+// src_cow=0 — the parent's pages must NOT be marked COW (see pt_copy_on_write).
+dword_t deskrt_sys_clone(dword_t flags, addr_t stack, addr_t ptid, addr_t tls, addr_t ctid) {
+    if ((flags & CLONE_PIDFD_) && (flags & CLONE_PARENT_SETTID_))
+        return _EINVAL;
+    return clone_task(flags, stack, ptid, tls, ctid, (flags & CLONE_PIDFD_) ? ptid : 0, 0);
+}
+
+static dword_t clone_task(dword_t flags, addr_t stack, addr_t ptid, addr_t tls, addr_t ctid, addr_t pidfd_addr, int src_cow) {
     STRACE("clone(0x%x, 0x%x, 0x%x, 0x%x, 0x%x)", flags, stack, ptid, tls, ctid);
     // CLONE_PIDFD (Linux 5.2): a pidfd for the new process; not for threads or
     // detached children.
@@ -237,7 +245,7 @@ static dword_t clone_task(dword_t flags, addr_t stack, addr_t ptid, addr_t tls, 
         if (attach < 0) { task_destroy(task); unlock(&pids_lock); return attach; }
         unlock(&pids_lock);
     }
-    int err = copy_task(task, flags, stack, ptid, tls, ctid);
+    int err = copy_task(task, flags, stack, ptid, tls, ctid, src_cow);
     if (err < 0) {
         // FIXME: there is a window between task_create_ and task_destroy where
         // some other thread could get a pointer to the task.
@@ -374,7 +382,7 @@ dword_t sys_clone3(addr_t args_addr, size_t size) {
 
     dword_t flags = (dword_t) args.flags | (dword_t) args.exit_signal;
     return clone_task(flags, stack, (addr_t) args.parent_tid, (addr_t) args.tls, (addr_t) args.child_tid,
-                      (flags & CLONE_PIDFD_) ? (addr_t) args.pidfd : 0);
+                      (flags & CLONE_PIDFD_) ? (addr_t) args.pidfd : 0, 1);
 }
 
 dword_t sys_fork() {

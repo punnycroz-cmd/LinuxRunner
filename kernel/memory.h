@@ -169,7 +169,7 @@ int pt_unmap_always(struct mem *mem, page_t start, pages_t pages);
 // Set the flags on memory
 int pt_set_flags(struct mem *mem, page_t start, pages_t pages, int flags);
 // Copy pages from src memory to dst memory using copy-on-write
-int pt_copy_on_write(struct mem *src, struct mem *dst, page_t start, page_t pages);
+int pt_copy_on_write(struct mem *src, struct mem *dst, page_t start, page_t pages, int mark_src);
 
 // Must call with mem read-locked.
 void *mem_ptr(struct mem *mem, addr_t addr, int type);

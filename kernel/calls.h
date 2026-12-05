@@ -36,6 +36,7 @@ int must_check user_write_string(addr_t addr, const char *buf);
 
 // process lifecycle
 dword_t sys_clone(dword_t flags, addr_t stack, addr_t ptid, addr_t tls, addr_t ctid);
+dword_t deskrt_sys_clone(dword_t flags, addr_t stack, addr_t ptid, addr_t tls, addr_t ctid);
 dword_t sys_clone3(addr_t args, size_t size);
 int_t sys_unshare(dword_t flags);
 dword_t sys_fork(void);

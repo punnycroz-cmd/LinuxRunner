@@ -59,6 +59,10 @@ struct mm *mm_new() {
 }
 
 struct mm *mm_copy(struct mm *mm) {
+    return mm_copy_cow(mm, 1);
+}
+
+struct mm *mm_copy_cow(struct mm *mm, int mark_src) {
     struct mm *new_mm = malloc(sizeof(struct mm));
     if (new_mm == NULL)
         return NULL;
@@ -75,7 +79,7 @@ struct mm *mm_copy(struct mm *mm) {
         mm_release(new_mm);
         return NULL;
     }
-    pt_copy_on_write(&mm->mem, &new_mm->mem, 0, MEM_PAGES);
+    pt_copy_on_write(&mm->mem, &new_mm->mem, 0, MEM_PAGES, mark_src);
     write_wrunlock(&mm->mem.lock);
     return new_mm;
 }

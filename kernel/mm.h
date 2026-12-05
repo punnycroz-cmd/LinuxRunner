@@ -49,6 +49,7 @@ struct mm {
 struct mm *mm_new(void);
 // Clone (COW) the address space
 struct mm *mm_copy(struct mm *mm);
+struct mm *mm_copy_cow(struct mm *mm, int mark_src);
 // Increment the refcount
 void mm_retain(struct mm *mem);
 // Decrement the refcount, destroy everything in the space if 0

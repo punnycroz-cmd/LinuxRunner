@@ -768,7 +768,13 @@ int pt_set_flags(struct mem *mem, page_t start, pages_t pages, int flags) {
     return 0;
 }
 
-int pt_copy_on_write(struct mem *src, struct mem *dst, page_t start, page_t pages) {
+// mark_src: real fork semantics mark BOTH sides COW so the parent also copies
+// before writing. A deskrt (native) leader's writes never consult pt flags —
+// marking its entries would only divert its kernel-mediated writes (wait4
+// status, settid, futex) into a private copy the native side never sees. For
+// those, mark_src=0: the child still gets P_COW entries (its emulated writes
+// copy privately) while the parent's entries stay plain.
+int pt_copy_on_write(struct mem *src, struct mem *dst, page_t start, page_t pages, int mark_src) {
 #if ANON_MMAP_LIMIT_PAGES > 0
     long anon_copied = 0;
 #endif
@@ -778,13 +784,17 @@ int pt_copy_on_write(struct mem *src, struct mem *dst, page_t start, page_t page
             continue;
         if (pt_unmap_always(dst, page, 1) < 0)
             return -1;
-        if (!(entry->flags & P_SHARED))
-            entry->flags |= P_COW;
+        unsigned dst_flags = entry->flags;
+        if (!(entry->flags & P_SHARED)) {
+            dst_flags |= P_COW;
+            if (mark_src)
+                entry->flags |= P_COW;
+        }
         entry->data->refcount++;
         struct pt_entry *dst_entry = mem_pt_new(dst, page);
         dst_entry->data = entry->data;
         dst_entry->offset = entry->offset;
-        dst_entry->flags = entry->flags;
+        dst_entry->flags = dst_flags;
 #if ANON_MMAP_LIMIT_PAGES > 0
         if (anon_page_is_charged(entry->flags))
             anon_copied++;
